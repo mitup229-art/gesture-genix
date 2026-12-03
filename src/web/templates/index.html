@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gesture Genix — AI Hand Sign Interpreter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card-bg: rgba(23, 32, 54, 0.7);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --accent: #10b981;
+      --accent-glow: rgba(16, 185, 129, 0.25);
+      --accent-cyan: #06b6d4;
+      --text: #f3f4f6;
+      --text-dim: #9ca3af;
+      --text-muted: #6b7280;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, sans-serif;
+      background: radial-gradient(circle at 10% 20%, #111827 0%, #0b0f19 90%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Header */
+    header {
+      padding: 18px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--card-border);
+      background: rgba(11, 15, 25, 0.8);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #10b981, #06b6d4);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: 800;
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+
+    .brand-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+
+    .brand-subtitle {
+      font-size: 0.75rem;
+      color: var(--accent);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .status-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      font-size: 0.82rem;
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.9); }
+    }
+
+    /* Main Container */
+    main {
+      flex: 1;
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 24px;
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 24px;
+    }
+
+    @media (max-width: 1024px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(16px);
+      padding: 20px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Video Feed */
+    .video-container {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #000;
+      aspect-ratio: 4 / 3;
+      border: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .video-container img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .live-badge {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      background: rgba(239, 68, 68, 0.9);
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(4px);
+    }
+
+    /* Prediction Card */
+    .pred-box {
+      margin-top: 16px;
+      padding: 16px;
+      background: rgba(11, 15, 25, 0.6);
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .pred-label {
+      font-size: 1.6rem;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: capitalize;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .confidence-meter {
+      min-width: 140px;
+      text-align: right;
+    }
+
+    .confidence-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .progress-bar-bg {
+      height: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-cyan));
+      width: 0%;
+      transition: width 0.15s ease;
+      border-radius: 4px;
+    }
+
+    /* Right Column: Controls, Transcript, History */
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Sentence / Transcript Box */
+    .transcript-box {
+      padding: 18px;
+      background: rgba(11, 15, 25, 0.8);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      min-height: 120px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .current-buffer {
+      font-size: 1.2rem;
+      font-weight: 500;
+      line-height: 1.5;
+      color: #fbbf24;
+      min-height: 36px;
+    }
+
+    .last-spoken-banner {
+      font-size: 0.85rem;
+      color: var(--text-dim);
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .last-spoken-banner strong {
+      color: #a78bfa;
+    }
+
+    /* Action Buttons */
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .btn {
+      padding: 12px 18px;
+      border-radius: 10px;
+      border: none;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: white;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+    .btn-primary:hover {
+      opacity: 0.92;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    /* History Table */
+    .history-table-container {
+      max-height: 240px;
+      overflow-y: auto;
+      margin-top: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+
+    th {
+      text-align: left;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+      border-bottom: 1px solid var(--card-border);
+      position: sticky;
+      top: 0;
+      background: var(--card-bg);
+    }
+
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      color: var(--text-dim);
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--text);
+    }
+
+    .badge-conf {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--accent);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+    }
+
+    /* Vocabulary Grid */
+    .vocab-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .vocab-tag {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--card-border);
+      font-size: 0.8rem;
+      color: var(--text-dim);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .vocab-tag.active {
+      background: rgba(16, 185, 129, 0.15);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 3px;
+    }
+
+    footer {
+      text-align: center;
+      padding: 16px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      border-top: 1px solid var(--card-border);
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <div class="logo-badge">✋</div>
+      <div>
+        <div class="brand-title">Gesture Genix</div>
+        <div class="brand-subtitle">AI Hand Sign Interpreter — MCA Capstone</div>
+      </div>
+    </div>
+    <div class="status-pill">
+      <div class="status-dot"></div>
+      <span id="engine-status">MediaPipe Engine Active</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left Column: Video & Realtime Gesture Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>Webcam Stream + Skeleton Landmarks</span>
+        <span style="font-size: 0.75rem; color: var(--accent); font-family: 'JetBrains Mono', monospace;" id="fps-counter">30 FPS</span>
+      </div>
+
+      <div class="video-container">
+        <div class="live-badge">● LIVE</div>
+        <img id="video-feed" src="/video_feed" alt="Webcam Feed" onerror="this.onerror=null; this.src=''; this.style.display='none'; document.getElementById('camera-placeholder').style.display='flex';">
+        <div id="camera-placeholder" style="display: none; flex-direction: column; align-items: center; gap: 12px; color: var(--text-muted);">
+          <span style="font-size: 40px;">📷</span>
+          <span>Webcam stream connecting or offline</span>
+        </div>
+      </div>
+
+      <div class="pred-box">
+        <div>
+          <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px;">Detected Gesture</div>
+          <div class="pred-label" id="pred-text">— waiting for hand —</div>
+        </div>
+        <div class="confidence-meter">
+          <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 4px;">Confidence</div>
+          <div class="confidence-value" id="conf-text">0%</div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="conf-bar"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Sentence Builder, Controls, History -->
+    <div class="right-col">
+
+      <!-- Realtime Sentence Builder -->
+      <div class="card">
+        <div class="card-title">
+          <span>Interpreted Sentence Buffer</span>
+          <span style="font-size: 0.75rem; color: var(--text-muted);">Auto-speaks on pause</span>
+        </div>
+
+        <div class="transcript-box">
+          <div>
+            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 6px;">Live Sentence Buffer:</div>
+            <div class="current-buffer" id="buffer-text">Waiting for signs...</div>
+          </div>
+          <div class="last-spoken-banner">
+            <span>🔊 Last Spoken:</span>
+            <strong id="spoken-text">None yet</strong>
+          </div>
+        </div>
+
+        <div class="actions-grid">
+          <button class="btn btn-primary" onclick="speakNow()">
+            <span>🔊 Speak Now</span>
+          </button>
+          <button class="btn btn-secondary" onclick="clearBuffer()">
+            <span>🗑 Clear Buffer</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Gesture Vocabulary Reference -->
+      <div class="card">
+        <div class="card-title">Supported Sign Vocabulary (10 Signs)</div>
+        <div class="vocab-tags" id="vocab-container">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Session History -->
+      <div class="card">
+        <div class="card-title">
+          <span>Session History (SQLite)</span>
+          <button style="background: none; border: none; color: var(--accent); cursor: pointer; font-size: 0.78rem;" onclick="loadHistory()">↻ Refresh</button>
+        </div>
+
+        <div class="history-table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Interpreted Sentence</th>
+                <th>Confidence</th>
+              </tr>
+            </thead>
+            <tbody id="history-rows">
+              <tr>
+                <td colspan="3" style="text-align: center; color: var(--text-muted);">No recorded sentences yet</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <footer>
+    Gesture Genix • MCA Final Capstone Project • Powered by MediaPipe Tasks API & scikit-learn
+  </footer>
+
+  <script>
+    // Poll status every 200ms
+    async function updateStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+
+        // Update prediction & confidence
+        const predEl = document.getElementById('pred-text');
+        const confEl = document.getElementById('conf-text');
+        const barEl = document.getElementById('conf-bar');
+
+        if (data.current_gesture) {
+          predEl.textContent = data.current_gesture.replaceAll('_', ' ');
+          predEl.style.color = 'var(--accent)';
+          const pct = Math.round((data.confidence || 0) * 100);
+          confEl.textContent = pct + '%';
+          barEl.style.width = pct + '%';
+
+          // Highlight vocabulary tag
+          highlightVocab(data.current_gesture);
+        } else {
+          predEl.textContent = '— waiting for hand —';
+          predEl.style.color = 'var(--text-muted)';
+          confEl.textContent = '0%';
+          barEl.style.width = '0%';
+          highlightVocab(null);
+        }
+
+        // Buffer & Spoken
+        const bufferEl = document.getElementById('buffer-text');
+        bufferEl.textContent = data.buffer || '(empty)';
+
+        if (data.last_spoken) {
+          document.getElementById('spoken-text').textContent = data.last_spoken;
+        }
+
+        if (data.fps) {
+          document.getElementById('fps-counter').textContent = Math.round(data.fps) + ' FPS';
+        }
+      } catch (err) {
+        console.warn('Status poll error:', err);
+      }
+    }
+
+    async function speakNow() {
+      try {
+        await fetch('/api/speak', { method: 'POST' });
+        setTimeout(loadHistory, 300);
+      } catch (err) {
+        console.error('Error speaking:', err);
+      }
+    }
+
+    async function clearBuffer() {
+      try {
+        await fetch('/api/clear', { method: 'POST' });
+      } catch (err) {
+        console.error('Error clearing:', err);
+      }
+    }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch('/api/history');
+        const history = await res.json();
+        const tbody = document.getElementById('history-rows');
+
+        if (!history || history.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: var(--text-muted);">No recorded sentences yet</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = history.map(item => `
+          <tr>
+            <td style="font-family: 'JetBrains Mono', monospace; font-size: 0.78rem;">${item.timestamp.split(' ')[1] || item.timestamp}</td>
+            <td style="font-weight: 500; color: #fff;">${item.sentence}</td>
+            <td><span class="badge-conf">${Math.round(item.avg_confidence * 100)}%</span></td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error('Error loading history:', err);
+      }
+    }
+
+    async function loadVocabulary() {
+      try {
+        const res = await fetch('/api/vocabulary');
+        const vocab = await res.json();
+        const container = document.getElementById('vocab-container');
+        container.innerHTML = Object.entries(vocab).map(([k, v]) => `
+          <div class="vocab-tag" id="tag-${v}">
+            <span style="font-family: 'JetBrains Mono', monospace; opacity: 0.6;">[${k}]</span>
+            <span>${v.replaceAll('_', ' ')}</span>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error('Error loading vocabulary:', err);
+      }
+    }
+
+    function highlightVocab(activeLabel) {
+      document.querySelectorAll('.vocab-tag').forEach(tag => tag.classList.remove('active'));
+      if (activeLabel) {
+        const target = document.getElementById('tag-' + activeLabel);
+        if (target) target.classList.add('active');
+      }
+    }
+
+    // Startup
+    loadVocabulary();
+    loadHistory();
+    setInterval(updateStatus, 200);
+    setInterval(loadHistory, 4000);
+  </script>
+</body>
+</html>

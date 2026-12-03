@@ -17,8 +17,10 @@ data/models/hand_landmarker.task
 data/models/gesture_classifier.pkl
 data/models/label_map.json
 
-# Dataset CSV (user-collected - not shared)
+# Dataset CSV & runtime SQLite history (user-generated - not shared)
 data/landmarks.csv
+data/raw_landmarks/landmarks.csv
+data/history.db
 
 # IDE / OS files
 .vscode/

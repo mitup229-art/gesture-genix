@@ -25,6 +25,13 @@ Keys
 
 import sys
 import time
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 import threading
 from collections import deque
 
@@ -35,6 +42,7 @@ import numpy as np
 import config
 from landmark_utils import get_hand_results, draw_landmarks, extract_landmarks
 from nlp_layer import SentenceBuffer
+import db_logger
 
 # ── TTS (non-blocking) ─────────────────────────────────────────────────────────
 try:
@@ -140,11 +148,26 @@ def main() -> None:
 
     pred_buf     = PredictionBuffer()
     sentence_buf = SentenceBuffer(max_tokens=20)
+    sentence_confs: list[float] = []
 
     hand_absent_since: float | None = None   # timestamp when hand last left
     last_spoken: str = ""
     last_pred:   str | None = None
     last_conf:   float = 0.0
+
+    def _flush_and_speak() -> str:
+        raw_tokens = sentence_buf.get_current_raw_tokens()
+        avg_conf = (
+            sum(sentence_confs) / len(sentence_confs)
+            if sentence_confs else last_conf
+        )
+        sentence = sentence_buf.flush(polish=True)
+        pred_buf.clear()
+        sentence_confs.clear()
+        db_logger.log_sentence(sentence, tokens=raw_tokens, avg_confidence=avg_conf)
+        print(f'[SPEAK] "{sentence}" (Logged to DB)')
+        _speak_async(sentence)
+        return sentence
 
     print("\n[INFO] Live inference running. Press  q  to quit.\n")
 
@@ -178,7 +201,8 @@ def main() -> None:
                 if stable:
                     last_pred = stable
                     last_conf = conf
-                    sentence_buf.push(stable)
+                    if sentence_buf.push(stable):
+                        sentence_confs.append(conf)
             else:
                 last_pred = None   # low confidence — don't show anything
         else:
@@ -191,19 +215,15 @@ def main() -> None:
                 hand_absent_since = now
             elif (now - hand_absent_since) >= config.PAUSE_TRIGGER_SECONDS:
                 if not sentence_buf.is_empty():
-                    sentence = sentence_buf.flush()
-                    pred_buf.clear()
-                    last_spoken = sentence
+                    last_spoken = _flush_and_speak()
                     hand_absent_since = None   # reset so we don't re-trigger
-                    print(f"[SPEAK] "{sentence}"")
-                    _speak_async(sentence)
 
         # ── Draw HUD ──────────────────────────────────────────────────────
         _draw_hud(
             frame,
             prediction   = last_pred,
             confidence   = last_conf,
-            sentence     = sentence_buf.peek(),
+            sentence     = sentence_buf.peek(polish=False),
             hand_present = hand_present,
             last_spoken  = last_spoken,
         )
@@ -216,14 +236,11 @@ def main() -> None:
         elif key == ord("c"):
             sentence_buf.flush()
             pred_buf.clear()
+            sentence_confs.clear()
             print("[INFO] Buffer cleared.")
         elif key == ord("s"):
             if not sentence_buf.is_empty():
-                sentence = sentence_buf.flush()
-                pred_buf.clear()
-                last_spoken = sentence
-                print(f"[SPEAK] "{sentence}"")
-                _speak_async(sentence)
+                last_spoken = _flush_and_speak()
 
     cap.release()
     cv2.destroyAllWindows()

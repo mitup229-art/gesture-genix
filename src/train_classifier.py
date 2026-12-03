@@ -21,6 +21,14 @@ The saved pipeline is loaded by  inference.py  for live prediction.
 import json
 import sys
 
+# Ensure UTF-8 output on Windows consoles to prevent cp1252 charmap errors
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
 import joblib
 import numpy as np
 import pandas as pd
