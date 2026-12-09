@@ -80,9 +80,14 @@ def _run(frame_rgb: np.ndarray):
 
 # ── Public API ─────────────────────────────────────────────────────────────────
 
-def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
+def get_raw_coords(hand_landmarks: list) -> np.ndarray:
+    """Return raw frame-normalised (21, 2) coordinates from MediaPipe landmarks."""
+    return np.array([[lm.x, lm.y] for lm in hand_landmarks], dtype=np.float32)
+
+
+def normalize_hand_landmarks(hand_landmarks: list) -> np.ndarray:
     """
-    Run detection and return a normalised (42,) feature vector, or None.
+    Normalise a single hand's landmarks into a (42,) feature vector.
 
     Normalisation
     ─────────────
@@ -90,12 +95,7 @@ def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
     2. Scale      → divide by bounding-box diagonal → size-invariant.
     3. Flatten    → [x0,y0, x1,y1, … x20,y20]  shape (42,).
     """
-    result = _run(frame_rgb)
-    if not result.hand_landmarks:
-        return None
-
-    lms = result.hand_landmarks[0]   # list[NormalizedLandmark] for first hand
-    raw = np.array([[lm.x, lm.y] for lm in lms], dtype=np.float32)
+    raw = get_raw_coords(hand_landmarks)
 
     # 1. Translate
     raw -= raw[0]
@@ -107,6 +107,14 @@ def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
         raw /= diag
     # 3. Flatten
     return raw.flatten()
+
+
+def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
+    """Run detection on an RGB frame and return a normalised (42,) feature vector, or None."""
+    result = _run(frame_rgb)
+    if not result.hand_landmarks:
+        return None
+    return normalize_hand_landmarks(result.hand_landmarks[0])
 
 
 def get_hand_results(frame_rgb: np.ndarray):

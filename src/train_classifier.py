@@ -130,8 +130,27 @@ def main() -> None:
     print(f"5-fold CV accuracy: {cv_scores.mean() * 100:.2f}%"
           f"  ±  {cv_scores.std() * 100:.2f}%\n")
 
-    # ── 6. Save model ─────────────────────────────────────────────────────
-    model_bundle = {"pipeline": pipeline, "label_encoder": le}
+    # ── 6. Compute per-class OOD centroids & radii in scaled space ─────────
+    scaler = pipeline.named_steps["scaler"]
+    X_train_scaled = scaler.transform(X_train)
+    centroids: dict[str, np.ndarray] = {}
+    radii: dict[str, float] = {}
+    for class_idx, cls in enumerate(classes):
+        cls_pts = X_train_scaled[y_train == class_idx]
+        if len(cls_pts) == 0:
+            continue
+        centroid = cls_pts.mean(axis=0)
+        dists = np.linalg.norm(cls_pts - centroid, axis=1)
+        centroids[cls] = centroid
+        radii[cls] = float(np.percentile(dists, 98))
+
+    # ── 7. Save model ─────────────────────────────────────────────────────
+    model_bundle = {
+        "pipeline": pipeline,
+        "label_encoder": le,
+        "centroids": centroids,
+        "radii": radii,
+    }
     joblib.dump(model_bundle, config.MODEL_PATH)
     print(f"[SAVED] Model → {config.MODEL_PATH}")
 

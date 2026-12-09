@@ -4,6 +4,7 @@ app.py — Modern Web Dashboard & Live Inference Server for Gesture Genix.
 Features:
 - Live MJPEG video stream with real-time MediaPipe hand skeleton overlay.
 - Real-time gesture prediction card with confidence meter.
+- Motion, OOD, confidence-margin, and consensus-vote anti-false-positive gating.
 - Live accumulating sentence transcript buffer.
 - Automatic hand-pause speech synthesis + manual speak control.
 - SQLite history logging and session review.
@@ -14,7 +15,6 @@ import sys
 import os
 import time
 import threading
-from collections import Counter, deque
 from pathlib import Path
 
 # Add src to sys.path
@@ -28,8 +28,14 @@ import numpy as np
 from flask import Flask, render_template, Response, jsonify
 
 import config
-from landmark_utils import get_hand_results, draw_landmarks, extract_landmarks
+from landmark_utils import (
+    get_hand_results,
+    draw_landmarks,
+    get_raw_coords,
+    normalize_hand_landmarks,
+)
 from nlp_layer import SentenceBuffer
+from recognizer import GestureRecognizer, PredictionBuffer  # noqa: F401
 import db_logger
 
 # ── TTS ────────────────────────────────────────────────────────────────────────
@@ -61,33 +67,16 @@ template_folder = Path(__file__).resolve().parent / "templates"
 app = Flask(__name__, template_folder=str(template_folder))
 
 
-class PredictionBuffer:
-    def __init__(self, size: int = config.PREDICTION_BUFFER_SIZE) -> None:
-        self._buf: deque[str] = deque(maxlen=size)
-
-    def push(self, label: str) -> None:
-        self._buf.append(label)
-
-    def majority(self) -> str | None:
-        if not self._buf:
-            return None
-        return Counter(self._buf).most_common(1)[0][0]
-
-    def clear(self) -> None:
-        self._buf.clear()
-
-
 # ── Global Inference State ────────────────────────────────────────────────────
 class LiveState:
     def __init__(self):
         self.lock = threading.Lock()
-        self.pipeline = None
-        self.le = None
-        self.pred_buf = PredictionBuffer()
+        self.recognizer = GestureRecognizer()
         self.sentence_buf = SentenceBuffer(max_tokens=20)
         self.sentence_confs: list[float] = []
         self.current_gesture = None
         self.current_confidence = 0.0
+        self.status = "none"
         self.last_spoken = ""
         self.fps = 0.0
         self.hand_present = False
@@ -98,9 +87,11 @@ class LiveState:
         if config.MODEL_PATH.exists():
             try:
                 bundle = joblib.load(config.MODEL_PATH)
-                self.pipeline = bundle["pipeline"]
-                self.le = bundle["label_encoder"]
-                print(f"[INFO] Web server loaded classifier ({len(self.le.classes_)} classes).")
+                self.recognizer.load_bundle(bundle)
+                print(
+                    f"[INFO] Web server loaded classifier "
+                    f"({len(self.recognizer.le.classes_)} classes)."
+                )
             except Exception as e:
                 print(f"[WARN] Could not load model: {e}")
 
@@ -124,7 +115,6 @@ def generate_frames():
                 time.sleep(0.03)
                 continue
         else:
-            # Generate simulated frame if camera is missing
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
             cv2.putText(frame, "Webcam Standby / Demo Mode", (50, 240),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.9, (120, 120, 120), 2)
@@ -137,6 +127,7 @@ def generate_frames():
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         results = get_hand_results(frame_rgb)
         features = None
+        raw_coords = None
         hand_detected = False
 
         if results.hand_landmarks:
@@ -145,29 +136,21 @@ def generate_frames():
                 state.hand_absent_since = None
             for hand_lm in results.hand_landmarks:
                 draw_landmarks(frame, hand_lm)
-            features = extract_landmarks(frame_rgb)
+            first_hand = results.hand_landmarks[0]
+            raw_coords = get_raw_coords(first_hand)
+            features = normalize_hand_landmarks(first_hand)
 
         with state.lock:
             state.fps = fps
             state.hand_present = hand_detected
 
-            if features is not None and state.pipeline is not None:
-                proba = state.pipeline.predict_proba([features])[0]
-                idx = int(np.argmax(proba))
-                conf = float(proba[idx])
-                label = state.le.classes_[idx]
-
-                if conf >= config.CONFIDENCE_THRESHOLD:
-                    state.pred_buf.push(label)
-                    stable = state.pred_buf.majority()
-                    if stable:
-                        state.current_gesture = stable
-                        state.current_confidence = conf
-                        if state.sentence_buf.push(stable):
-                            state.sentence_confs.append(conf)
-                else:
-                    state.current_gesture = None
-                    state.current_confidence = 0.0
+            rec = state.recognizer.process(features, raw_coords)
+            state.status = rec.status
+            if rec.gesture is not None:
+                state.current_gesture = rec.gesture
+                state.current_confidence = rec.confidence
+                if state.sentence_buf.push(rec.gesture):
+                    state.sentence_confs.append(rec.confidence)
             else:
                 state.current_gesture = None
                 state.current_confidence = 0.0
@@ -184,7 +167,7 @@ def generate_frames():
                             if state.sentence_confs else 0.0
                         )
                         sentence = state.sentence_buf.flush(polish=True)
-                        state.pred_buf.clear()
+                        state.recognizer.reset()
                         state.sentence_confs.clear()
                         state.last_spoken = sentence
                         state.hand_absent_since = None
@@ -192,7 +175,6 @@ def generate_frames():
                         print(f'[WEB SPEAK] "{sentence}"')
                         _speak_async(sentence)
 
-        # Encode to JPEG for MJPEG stream
         ok, buffer = cv2.imencode('.jpg', frame)
         if not ok:
             continue
@@ -223,6 +205,7 @@ def api_status():
         return jsonify({
             "current_gesture": state.current_gesture,
             "confidence": round(state.current_confidence, 2),
+            "status": state.status,
             "buffer": state.sentence_buf.peek(polish=False),
             "last_spoken": state.last_spoken,
             "hand_present": state.hand_present,
@@ -240,7 +223,7 @@ def api_speak():
                 if state.sentence_confs else (state.current_confidence or 0.95)
             )
             sentence = state.sentence_buf.flush(polish=True)
-            state.pred_buf.clear()
+            state.recognizer.reset()
             state.sentence_confs.clear()
             state.last_spoken = sentence
             db_logger.log_sentence(sentence, tokens=raw_tokens, avg_confidence=avg_conf)
@@ -253,7 +236,7 @@ def api_speak():
 def api_clear():
     with state.lock:
         state.sentence_buf.flush()
-        state.pred_buf.clear()
+        state.recognizer.reset()
         state.sentence_confs.clear()
     return jsonify({"status": "cleared"})
 

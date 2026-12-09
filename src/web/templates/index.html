@@ -553,8 +553,15 @@
           // Highlight vocabulary tag
           highlightVocab(data.current_gesture);
         } else {
-          predEl.textContent = '— waiting for hand —';
-          predEl.style.color = 'var(--text-muted)';
+          if (data.hand_present) {
+            predEl.textContent = (data.status === 'moving' || data.status === 'stabilizing')
+              ? '— stabilizing / moving —'
+              : '— no sign detected —';
+            predEl.style.color = 'var(--warning)';
+          } else {
+            predEl.textContent = '— waiting for hand —';
+            predEl.style.color = 'var(--text-muted)';
+          }
           confEl.textContent = '0%';
           barEl.style.width = '0%';
           highlightVocab(null);

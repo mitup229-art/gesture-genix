@@ -2,9 +2,8 @@
 generate_synthetic_data.py — Baseline synthetic landmark dataset generator.
 
 Generates realistic 42-feature landmark samples with geometric noise,
-rotational jitter, and scale variation for all 10 configured gestures.
-This allows the ML classifier to be trained and tested immediately,
-while real webcam samples from data_collector.py can be appended or used anytime.
+rotational jitter, scale variation, and left/right hand mirror augmentation
+for all 10 configured gestures plus an explicit `none` (no-sign/neutral) class.
 """
 
 import csv
@@ -13,11 +12,8 @@ import numpy as np
 import config
 
 
-# Standard hand template (normalized relative to wrist at 0,0)
-# (x, y) coordinates for a standard relaxed open palm
-def get_base_landmarks():
+def get_base_landmarks() -> np.ndarray:
     """Return a template hand skeleton (21, 2) with wrist at (0, 0)."""
-    # [wrist, thumb 1-4, index 5-8, middle 9-12, ring 13-16, pinky 17-20]
     pts = np.zeros((21, 2), dtype=np.float32)
     pts[0] = [0.0, 0.0]  # wrist
 
@@ -54,7 +50,7 @@ def get_base_landmarks():
     return pts
 
 
-def curl_finger(pts, base_idx, tip_idx, curl_factor=1.0):
+def curl_finger(pts: np.ndarray, base_idx: int, tip_idx: int, curl_factor: float = 1.0) -> None:
     """Curl a finger (PIP, DIP, TIP) towards the palm."""
     mcp = pts[base_idx]
     for i in range(base_idx + 1, tip_idx + 1):
@@ -62,7 +58,7 @@ def curl_finger(pts, base_idx, tip_idx, curl_factor=1.0):
         pts[i] = mcp + np.array([0.02 * step, 0.12 * step * curl_factor], dtype=np.float32)
 
 
-def curl_thumb(pts, direction="in"):
+def curl_thumb(pts: np.ndarray, direction: str = "in") -> None:
     """Curl or tuck thumb against the palm."""
     if direction == "in":
         pts[2] = [-0.10, -0.25]
@@ -74,17 +70,34 @@ def curl_thumb(pts, direction="in"):
         pts[4] = [-0.20, 0.35]
 
 
+def rotate_points(pts: np.ndarray, degrees: float) -> np.ndarray:
+    """Rotate 2D points around the origin by `degrees`."""
+    angle = math.radians(degrees)
+    c, s = math.cos(angle), math.sin(angle)
+    rot_mat = np.array([[c, -s], [s, c]], dtype=np.float32)
+    return pts @ rot_mat
+
+
 def create_gesture_template(label: str) -> np.ndarray:
-    """Create a 21x2 landmark template for a specific gesture label."""
+    """Create a distinct 21x2 landmark template for a specific gesture label."""
     pts = get_base_landmarks()
 
-    if label == "hello" or label == "stop":
-        if label == "stop":
-            pts[5:9, 0] += 0.05
-            pts[13:17, 0] -= 0.05
-            pts[17:21, 0] -= 0.10
+    if label == "hello":
+        # Open palm with fingers spread wide
+        pts[7:9, 0] -= 0.06
+        pts[15:17, 0] += 0.04
+        pts[19:21, 0] += 0.08
+        pts[4] = [-0.40, -0.55]
+
+    elif label == "stop":
+        # Upright flat palm with fingers pressed together vertically
+        pts[5:9, 0] += 0.05
+        pts[13:17, 0] -= 0.05
+        pts[17:21, 0] -= 0.10
+        pts[3:5, 0] += 0.08
 
     elif label == "yes":
+        # Closed fist
         curl_thumb(pts, "in")
         curl_finger(pts, 5, 8, 1.0)
         curl_finger(pts, 9, 12, 1.0)
@@ -92,6 +105,7 @@ def create_gesture_template(label: str) -> np.ndarray:
         curl_finger(pts, 17, 20, 1.0)
 
     elif label == "no":
+        # Index & middle tapping thumb; ring & pinky curled
         pts[4] = [-0.10, -0.50]
         pts[8] = [-0.10, -0.55]
         pts[12] = [-0.08, -0.55]
@@ -99,24 +113,30 @@ def create_gesture_template(label: str) -> np.ndarray:
         curl_finger(pts, 17, 20, 1.0)
 
     elif label == "please":
+        # Flat hand angled sideways across chest (~40 deg) with thumb tucked
         pts[5:9, 0] += 0.04
         pts[13:17, 0] -= 0.04
         pts[17:21, 0] -= 0.08
-        pts[:, 0] -= 0.15
+        curl_thumb(pts, "in")
+        pts = rotate_points(pts, 40.0)
 
     elif label == "thank_you":
-        pts[:, 1] *= 0.8
+        # Flat hand angled forward/foreshortened (chin-forward sign)
+        pts[:, 1] *= 0.65
         pts[5:9, 0] += 0.03
         pts[13:17, 0] -= 0.03
         pts[17:21, 0] -= 0.07
+        pts = rotate_points(pts, -22.0)
 
     elif label == "i_love_you":
+        # Thumb, Index, Pinky extended; Middle and Ring curled
         curl_finger(pts, 9, 12, 1.0)
         curl_finger(pts, 13, 16, 1.0)
         pts[3] = [-0.35, -0.45]
         pts[4] = [-0.45, -0.55]
 
     elif label == "peace":
+        # Index and Middle extended (V-shape), others curled
         curl_thumb(pts, "in")
         pts[7:9, 0] -= 0.10
         pts[11:13, 0] += 0.10
@@ -124,6 +144,7 @@ def create_gesture_template(label: str) -> np.ndarray:
         curl_finger(pts, 17, 20, 1.0)
 
     elif label == "thumbs_up":
+        # Fist with thumb pointing straight up
         curl_finger(pts, 5, 8, 1.0)
         curl_finger(pts, 9, 12, 1.0)
         curl_finger(pts, 13, 16, 1.0)
@@ -134,6 +155,7 @@ def create_gesture_template(label: str) -> np.ndarray:
         pts[4] = [-0.10, -0.95]
 
     elif label == "thumbs_down":
+        # Fist with thumb pointing straight down
         curl_finger(pts, 5, 8, 1.0)
         curl_finger(pts, 9, 12, 1.0)
         curl_finger(pts, 13, 16, 1.0)
@@ -143,6 +165,41 @@ def create_gesture_template(label: str) -> np.ndarray:
         pts[3] = [-0.10, 0.60]
         pts[4] = [-0.10, 0.85]
 
+    return pts
+
+
+def create_none_sample(rng: np.random.Generator) -> np.ndarray:
+    """
+    Create a random resting / neutral / non-sign hand pose so the classifier
+    can explicitly reject hands that are not displaying any vocabulary sign.
+    """
+    pts = get_base_landmarks()
+    mode = int(rng.integers(0, 3))
+
+    if mode == 0:
+        # Relaxed resting hand: all fingers partially curled (0.35–0.70)
+        for base, tip in ((5, 8), (9, 12), (13, 16), (17, 20)):
+            curl_finger(pts, base, tip, float(rng.uniform(0.35, 0.70)))
+        pts[3:5, 0] += rng.uniform(0.05, 0.15)
+        pts[3:5, 1] += rng.uniform(0.05, 0.20)
+    elif mode == 1:
+        # Random non-vocabulary finger combinations (e.g., 1, 3, or 4 fingers bent)
+        curls = rng.uniform(0.2, 1.0, size=4)
+        # Avoid accidentally matching clean peace (only index+middle open) or ILY
+        for (base, tip), c in zip(((5, 8), (9, 12), (13, 16), (17, 20)), curls):
+            if c > 0.5:
+                curl_finger(pts, base, tip, float(rng.uniform(0.4, 0.9)))
+        if rng.random() < 0.5:
+            curl_thumb(pts, "in")
+    else:
+        # Sideways / upside-down / foreshortened neutral hand
+        pts[:, 1] *= rng.uniform(0.25, 0.6)
+        for base, tip in ((5, 8), (9, 12), (13, 16), (17, 20)):
+            if rng.random() < 0.7:
+                curl_finger(pts, base, tip, float(rng.uniform(0.25, 0.65)))
+        pts = rotate_points(pts, float(rng.uniform(-120, 120)))
+
+    pts += rng.normal(0, 0.03, size=pts.shape).astype(np.float32)
     return pts
 
 
@@ -158,37 +215,44 @@ def normalize_landmarks(raw: np.ndarray) -> np.ndarray:
     return pts.flatten()
 
 
-def generate_samples(num_per_gesture: int = 250):
-    """Generate normalized landmark CSV for all configured gestures."""
+def generate_samples(num_per_gesture: int = 250, num_none_samples: int = 400) -> None:
+    """Generate normalized landmark CSV for all configured gestures + `none` class."""
     rows = []
     coord_cols = [f"{axis}{i}" for i in range(config.NUM_LANDMARKS) for axis in ("x", "y")]
     header = ["label"] + coord_cols
 
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
 
     for _gesture_id, label in config.GESTURE_LABELS.items():
         base_pts = create_gesture_template(label)
 
-        for _ in range(num_per_gesture):
+        for i in range(num_per_gesture):
             sample = base_pts.copy()
 
-            # 1. Subtle random noise per joint
-            noise = np.random.normal(0, 0.015, size=sample.shape)
-            sample += noise
+            # 1. Mirror half the samples so both left & right hands are covered
+            if i % 2 == 1:
+                sample[:, 0] *= -1.0
 
-            # 2. Random rotation (-15 to +15 degrees)
-            angle = np.random.uniform(-math.radians(15), math.radians(15))
-            c, s = math.cos(angle), math.sin(angle)
-            rot_mat = np.array([[c, -s], [s, c]], dtype=np.float32)
-            sample = sample @ rot_mat
+            # 2. Subtle random noise per joint
+            sample += rng.normal(0, 0.015, size=sample.shape).astype(np.float32)
 
-            # 3. Random scale jitter (0.85 to 1.15)
-            scale = np.random.uniform(0.85, 1.15)
-            sample *= scale
+            # 3. Random rotation (-12 to +12 degrees)
+            sample = rotate_points(sample, float(rng.uniform(-12.0, 12.0)))
 
-            # 4. Normalize
+            # 4. Random scale jitter (0.85 to 1.15)
+            sample *= float(rng.uniform(0.85, 1.15))
+
+            # 5. Normalize
             features = normalize_landmarks(sample)
             rows.append([label] + features.tolist())
+
+    # Add explicit `none` (no-sign / resting hand) samples
+    for i in range(num_none_samples):
+        sample = create_none_sample(rng)
+        if i % 2 == 1:
+            sample[:, 0] *= -1.0
+        features = normalize_landmarks(sample)
+        rows.append([config.NONE_LABEL] + features.tolist())
 
     config.RAW_DIR.mkdir(parents=True, exist_ok=True)
     with open(config.LANDMARKS_CSV, "w", newline="") as f:
@@ -196,7 +260,10 @@ def generate_samples(num_per_gesture: int = 250):
         writer.writerow(header)
         writer.writerows(rows)
 
-    print(f"[SUCCESS] Generated {len(rows)} samples across {len(config.GESTURE_LABELS)} gestures.")
+    print(
+        f"[SUCCESS] Generated {len(rows)} samples across "
+        f"{len(config.GESTURE_LABELS)} gestures + '{config.NONE_LABEL}' class."
+    )
     print(f"          Saved to: {config.LANDMARKS_CSV}")
 
 

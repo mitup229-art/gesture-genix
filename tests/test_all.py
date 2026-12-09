@@ -15,6 +15,7 @@ if str(SRC_DIR) not in sys.path:
 import config
 import landmark_utils
 from nlp_layer import SentenceBuffer, polish_sentence, token_to_word
+from recognizer import GestureRecognizer, PredictionBuffer
 import db_logger
 
 
@@ -55,6 +56,71 @@ class TestNLPLayer(unittest.TestCase):
 
         res3 = polish_sentence(["yes"])
         self.assertEqual(res3, "Yes!")
+
+
+class TestRecognizer(unittest.TestCase):
+    def _mock_bundle(self, classes, probs, scaled_vec=None):
+        class _Scaler:
+            def transform(self, X):
+                return np.array(X) if scaled_vec is None else np.array([scaled_vec])
+
+        class _Pipe:
+            def __init__(self):
+                self.named_steps = {"scaler": _Scaler()}
+
+            def predict_proba(self, _X):
+                return np.array([probs], dtype=np.float32)
+
+        class _LE:
+            def __init__(self):
+                self.classes_ = np.array(classes)
+
+        return {
+            "pipeline": _Pipe(),
+            "label_encoder": _LE(),
+            "centroids": {"hello": np.zeros(42, dtype=np.float32)},
+            "radii": {"hello": 1.0},
+        }
+
+    def test_consensus_requires_min_frames(self):
+        pb = PredictionBuffer(size=10, min_frames=4, min_ratio=0.75)
+        for _ in range(3):
+            pb.push("hello")
+        self.assertIsNone(pb.majority())
+        pb.push("hello")
+        self.assertEqual(pb.majority(), "hello")
+
+    def test_motion_gate_rejects_moving_hand(self):
+        bundle = self._mock_bundle(["hello", "none"], [0.98, 0.02])
+        rec = GestureRecognizer(bundle)
+        feat = np.zeros(42, dtype=np.float32)
+        c1 = np.zeros((21, 2), dtype=np.float32)
+        c2 = np.ones((21, 2), dtype=np.float32) * 0.25  # big movement
+
+        rec.process(feat, c1)
+        res = rec.process(feat, c2)
+        self.assertIsNone(res.gesture)
+        self.assertEqual(res.status, "moving")
+
+    def test_none_class_and_ood_rejected(self):
+        # 1. Explicit 'none' class is rejected
+        bundle_none = self._mock_bundle(["hello", "none"], [0.05, 0.95])
+        rec = GestureRecognizer(bundle_none)
+        feat = np.zeros(42, dtype=np.float32)
+        res_none = rec.process(feat, np.zeros((21, 2), dtype=np.float32))
+        self.assertIsNone(res_none.gesture)
+        self.assertEqual(res_none.status, "none")
+
+        # 2. Out-of-distribution vector far from centroid is rejected
+        bundle_ood = self._mock_bundle(
+            ["hello", "stop"],
+            [0.95, 0.05],
+            scaled_vec=np.ones(42, dtype=np.float32) * 10.0,
+        )
+        rec_ood = GestureRecognizer(bundle_ood)
+        res_ood = rec_ood.process(feat, np.zeros((21, 2), dtype=np.float32))
+        self.assertIsNone(res_ood.gesture)
+        self.assertEqual(res_ood.status, "uncertain")
 
 
 class TestDBLogger(unittest.TestCase):
