@@ -1,0 +1,46 @@
+Gesture Genix — Training Report
+Dataset: landmarks.csv  (3470 samples)
+Train: 2769 (+ mirror augmentation)  |  Test (last 20% of each gesture): 701
+
+Held-out test accuracy (original hand): 100.00%
+Held-out test accuracy (mirrored / other hand): 100.00%
+
+              precision    recall  f1-score   support
+
+     call_me      1.000     1.000     1.000        42
+        cool      1.000     1.000     1.000        50
+          go      1.000     1.000     1.000        47
+   good_luck      1.000     1.000     1.000        51
+       hello      1.000     1.000     1.000        57
+  i_love_you      1.000     1.000     1.000        44
+          no      1.000     1.000     1.000        42
+          ok      1.000     1.000     1.000        45
+       peace      1.000     1.000     1.000        43
+      please      1.000     1.000     1.000        43
+        stop      1.000     1.000     1.000        58
+   thank_you      1.000     1.000     1.000        43
+ thumbs_down      1.000     1.000     1.000        44
+   thumbs_up      1.000     1.000     1.000        41
+         yes      1.000     1.000     1.000        51
+
+    accuracy                          1.000       701
+   macro avg      1.000     1.000     1.000       701
+weighted avg      1.000     1.000     1.000       701
+
+Confusion matrix (rows = true, cols = predicted):
+                   call_me         cool           go    good_luck        hello   i_love_you           no           ok        peace       please         stop    thank_you  thumbs_down    thumbs_up          yes
+call_me                 42            0            0            0            0            0            0            0            0            0            0            0            0            0            0
+cool                     0           50            0            0            0            0            0            0            0            0            0            0            0            0            0
+go                       0            0           47            0            0            0            0            0            0            0            0            0            0            0            0
+good_luck                0            0            0           51            0            0            0            0            0            0            0            0            0            0            0
+hello                    0            0            0            0           57            0            0            0            0            0            0            0            0            0            0
+i_love_you               0            0            0            0            0           44            0            0            0            0            0            0            0            0            0
+no                       0            0            0            0            0            0           42            0            0            0            0            0            0            0            0
+ok                       0            0            0            0            0            0            0           45            0            0            0            0            0            0            0
+peace                    0            0            0            0            0            0            0            0           43            0            0            0            0            0            0
+please                   0            0            0            0            0            0            0            0            0           43            0            0            0            0            0
+stop                     0            0            0            0            0            0            0            0            0            0           58            0            0            0            0
+thank_you                0            0            0            0            0            0            0            0            0            0            0           43            0            0            0
+thumbs_down              0            0            0            0            0            0            0            0            0            0            0            0           44            0            0
+thumbs_up                0            0            0            0            0            0            0            0            0            0            0            0            0           41            0
+yes                      0            0            0            0            0            0            0            0            0            0            0            0            0            0           51

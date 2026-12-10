@@ -1,16 +1,17 @@
 """
-data_collector.py — Phase 2: Interactive labeled data collection tool.
+data_collector.py — Interactive labeled data collection tool.
 
 Run:
-    python data_collector.py
+    python src\\data_collector.py
 
 Controls
 ────────
-  0–9   Select the gesture you want to record (maps to GESTURE_LABELS).
-  n     Select the 'none' (resting / no-sign) negative class.
-  r     Toggle recording ON / OFF for the selected gesture.
-  s     Print a per-gesture sample count summary to the terminal.
-  q     Quit (data is already saved to disk after every sample).
+  0–9        Select gesture 0 to 9
+  a b c d e  Select gesture 10 to 14 (ok, call_me, cool, go, good_luck)
+  n          Select the 'none' (resting / no-sign) negative class
+  r          Toggle recording ON / OFF for the selected gesture
+  s          Print a per-gesture sample count summary to the terminal
+  q          Quit (data is already saved to disk after every sample)
 
 Output
 ──────
@@ -32,26 +33,32 @@ import numpy as np
 import pandas as pd
 
 import config
-from landmark_utils import get_hand_results, draw_landmarks, normalize_hand_landmarks
+from landmark_utils import get_hand_results, draw_landmarks, features_from_result
+
+# Extra keys for gesture IDs >= 10 (avoiding command keys n, q, r, s)
+_EXTRA_KEYS = "abcdefghijklmoptuvwxyz"
+
+
+def _key_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """Return ({key_char: label_str}, {label_str: key_char}) for all gestures + 'none'."""
+    key_to_label: dict[str, str] = {}
+    for gid, label in config.GESTURE_LABELS.items():
+        k = str(gid) if gid < 10 else _EXTRA_KEYS[gid - 10]
+        key_to_label[k] = label
+    key_to_label["n"] = config.NONE_LABEL
+    label_to_key = {v: k for k, v in key_to_label.items()}
+    return key_to_label, label_to_key
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-def _all_label_keys() -> dict[str, str]:
-    """Return {'0': 'hello', ..., '9': 'stop', 'n': 'none'}."""
-    mapping = {str(k): v for k, v in config.GESTURE_LABELS.items()}
-    mapping["n"] = config.NONE_LABEL
-    return mapping
-
-
-def _load_sample_counts() -> dict[str, int]:
+def _load_sample_counts(key_to_label: dict[str, str]) -> dict[str, int]:
     """Return {key_char: sample_count} from the existing CSV (if any)."""
-    label_map = _all_label_keys()
-    counts = {k: 0 for k in label_map}
+    counts = {k: 0 for k in key_to_label}
     if config.LANDMARKS_CSV.exists():
         df = pd.read_csv(config.LANDMARKS_CSV)
         for label_str, grp in df.groupby("label"):
-            for k, v in label_map.items():
+            for k, v in key_to_label.items():
                 if v == label_str:
                     counts[k] = len(grp)
     return counts
@@ -69,22 +76,21 @@ def _append_row(label: str, features: np.ndarray) -> None:
         writer.writerow([label] + features.tolist())
 
 
-def _draw_hud(frame, selected_key, selected_label, recording, counts):
+def _draw_hud(frame, key_char, selected_label, recording, count, hint):
     """Overlay the HUD on the frame (mutates frame in-place)."""
     h, w = frame.shape[:2]
 
-    rec_text = "● REC" if recording else "○ READY"
+    rec_text  = "● REC" if recording else "○ READY"
     rec_color = (0, 0, 220) if recording else (160, 160, 160)
     cv2.putText(frame, rec_text, (w - 120, 35),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, rec_color, 2, cv2.LINE_AA)
 
-    cv2.putText(frame, f"Gesture [{selected_key}]: {selected_label}",
+    cv2.putText(frame, f"Gesture [{key_char}]: {selected_label}",
                 (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.85,
                 config.FONT_COLOR, 2, cv2.LINE_AA)
 
-    n = counts[selected_key]
-    bar_pct = min(n / config.SAMPLES_PER_GESTURE, 1.0)
-    cv2.putText(frame, f"Samples: {n} / {config.SAMPLES_PER_GESTURE}",
+    bar_pct = min(count / config.SAMPLES_PER_GESTURE, 1.0)
+    cv2.putText(frame, f"Samples: {count} / {config.SAMPLES_PER_GESTURE}",
                 (10, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.65,
                 config.FONT_COLOR, 1, cv2.LINE_AA)
     bar_x, bar_y, bar_w, bar_h = 10, 88, 260, 12
@@ -94,9 +100,8 @@ def _draw_hud(frame, selected_key, selected_label, recording, counts):
                   (bar_x + int(bar_w * bar_pct), bar_y + bar_h),
                   config.FONT_COLOR, -1)
 
-    hint = "0-9 / n(none): select  |  r: record  |  s: summary  |  q: quit"
     cv2.putText(frame, hint, (10, h - 12),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.50,
+                cv2.FONT_HERSHEY_SIMPLEX, 0.48,
                 config.FONT_COLOR_DIM, 1, cv2.LINE_AA)
 
 
@@ -108,16 +113,21 @@ def main() -> None:
         print("[ERROR] Cannot open webcam.")
         sys.exit(1)
 
-    label_map = _all_label_keys()
-    counts = _load_sample_counts()
+    key_to_label, _label_to_key = _key_maps()
+    counts = _load_sample_counts(key_to_label)
     selected_key = "0"
     recording = False
+
+    extra_keys = "".join(
+        k for k in key_to_label if k not in ("n",) and not k.isdigit()
+    )
+    hint = f"0-9, {extra_keys}, n(none): select | r: rec | s: summary | q: quit"
 
     print("\n[INFO] Data collector ready.")
     print(f"       Target: {config.SAMPLES_PER_GESTURE} samples/gesture")
     print(f"       Output: {config.LANDMARKS_CSV}\n")
-    for k, v in label_map.items():
-        print(f"  [{k}] {v:20s}  — {counts[k]} samples collected")
+    for k, v in key_to_label.items():
+        print(f"  key [{k}]  {v:14s} — {counts[k]} samples collected")
     print()
 
     while True:
@@ -126,23 +136,24 @@ def main() -> None:
             continue
 
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        results = get_hand_results(frame_rgb)
-        features = None
+        results   = get_hand_results(frame_rgb)
+        features  = None
 
         if results.hand_landmarks:
             for hand_lm in results.hand_landmarks:
                 draw_landmarks(frame, hand_lm)
-            features = normalize_hand_landmarks(results.hand_landmarks[0])
+            features = features_from_result(results)
 
-        selected_label = label_map[selected_key]
+        selected_label = key_to_label[selected_key]
 
         if recording and features is not None:
             _append_row(selected_label, features)
             counts[selected_key] += 1
 
-        _draw_hud(frame, selected_key, selected_label, recording, counts)
+        _draw_hud(frame, selected_key, selected_label,
+                  recording, counts[selected_key], hint)
 
-        cv2.imshow(config.WINDOW_TITLE + " — Data Collector", frame)
+        cv2.imshow(config.WINDOW_TITLE + " - Data Collector", frame)
 
         key = cv2.waitKey(1) & 0xFF
 
@@ -155,22 +166,15 @@ def main() -> None:
                   f"samples={counts[selected_key]}")
         elif key == ord("s"):
             print("\n── Sample summary ──────────────────────────────")
-            for k, v in label_map.items():
+            for k, v in key_to_label.items():
                 bar = "█" * (counts[k] // 10)
-                print(f"  [{k}] {v:20s}  {counts[k]:4d}  {bar}")
+                print(f"  key [{k}] {v:14s} {counts[k]:4d}  {bar}")
             print()
-        elif key == ord("n"):
-            selected_key = "n"
-            recording = False
-            print(f"[SELECT] gesture={label_map[selected_key]}  "
+        elif key != 255 and chr(key) in key_to_label:
+            selected_key = chr(key)
+            recording = False   # safety: stop recording on gesture switch
+            print(f"[SELECT] gesture={key_to_label[selected_key]}  "
                   f"samples={counts[selected_key]}")
-        elif ord("0") <= key <= ord("9"):
-            new_key = chr(key)
-            if new_key in label_map:
-                selected_key = new_key
-                recording = False
-                print(f"[SELECT] gesture={label_map[selected_key]}  "
-                      f"samples={counts[selected_key]}")
 
     cap.release()
     cv2.destroyAllWindows()

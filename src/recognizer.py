@@ -9,7 +9,8 @@ Anti-false-positive layers:
 2. None-class gate  — drops predictions classified as `config.NONE_LABEL`.
 3. Confidence gate  — requires top probability >= `CONFIDENCE_THRESHOLD`.
 4. Margin gate      — requires (top1 - top2) >= `CONFIDENCE_MARGIN`.
-5. OOD distance gate— rejects feature vectors far outside the predicted class cluster.
+5. OOD distance gate— rejects feature vectors far outside both original and
+                      mirrored class clusters in scaled feature space.
 6. Consensus vote   — requires >= `MIN_STABLE_FRAMES` & >= `MIN_CONSENSUS_RATIO`.
 """
 
@@ -64,10 +65,13 @@ class GestureRecognizer:
     def __init__(self, bundle: dict | None = None) -> None:
         self.pipeline = None
         self.le = None
-        self.centroids: dict[str, np.ndarray] = {}
-        self.radii: dict[str, float] = {}
+        # Each entry may be a single centroid/radius OR a list of (centroid, radius)
+        # sub-clusters (e.g. original-hand cluster + mirrored-hand cluster).
+        self.centroids: dict = {}
+        self.radii: dict = {}
         self.pred_buf = PredictionBuffer()
         self._prev_coords: np.ndarray | None = None
+        self._miss_streak: int = 0
         if bundle is not None:
             self.load_bundle(bundle)
 
@@ -82,6 +86,13 @@ class GestureRecognizer:
         """Clear temporal buffers (call when hand leaves frame or sentence flushes)."""
         self.pred_buf.clear()
         self._prev_coords = None
+        self._miss_streak = 0
+
+    def _register_miss(self) -> None:
+        """Only clear consensus buffer after multiple consecutive misses."""
+        self._miss_streak += 1
+        if self._miss_streak >= 3:
+            self.pred_buf.clear()
 
     def _check_motion(self, raw_coords: np.ndarray | None) -> float:
         """Return mean per-landmark displacement from previous frame."""
@@ -96,15 +107,27 @@ class GestureRecognizer:
         return motion
 
     def _is_within_class_radius(self, features: np.ndarray, label: str) -> bool:
-        """Reject out-of-distribution hands far outside the predicted class centroid."""
+        """Reject out-of-distribution hands far outside original & mirrored clusters."""
+        if config.OOD_RADIUS_MULTIPLIER <= 0:
+            return True
         if label not in self.centroids or label not in self.radii:
             return True
         scaler = self.pipeline.named_steps.get("scaler")
         if scaler is None:
             return True
         scaled = scaler.transform([features])[0]
-        dist = float(np.linalg.norm(scaled - self.centroids[label]))
-        return dist <= self.radii[label] * config.OOD_RADIUS_MULTIPLIER
+
+        cls_centroids = self.centroids[label]
+        cls_radii = self.radii[label]
+        if not isinstance(cls_centroids, (list, tuple)):
+            cls_centroids = [cls_centroids]
+            cls_radii = [cls_radii]
+
+        for centroid, radius in zip(cls_centroids, cls_radii):
+            dist = float(np.linalg.norm(scaled - centroid))
+            if dist <= float(radius) * config.OOD_RADIUS_MULTIPLIER:
+                return True
+        return False
 
     def process(
         self,
@@ -122,7 +145,7 @@ class GestureRecognizer:
         # 1. Motion / transition gate
         motion = self._check_motion(raw_coords)
         if motion > config.MAX_LANDMARK_MOTION:
-            self.pred_buf.clear()
+            self._register_miss()
             return RecognitionResult(None, 0.0, "moving")
 
         # 2. Classifier probabilities
@@ -135,20 +158,21 @@ class GestureRecognizer:
 
         # 3. Explicit "none" (resting/neutral hand) rejection
         if label == config.NONE_LABEL:
-            self.pred_buf.clear()
+            self._register_miss()
             return RecognitionResult(None, 0.0, "none")
 
         # 4. Confidence & margin gates
         if top_conf < config.CONFIDENCE_THRESHOLD or (top_conf - second_conf) < config.CONFIDENCE_MARGIN:
-            self.pred_buf.clear()
+            self._register_miss()
             return RecognitionResult(None, 0.0, "uncertain")
 
         # 5. Out-of-distribution centroid distance gate
         if not self._is_within_class_radius(features, label):
-            self.pred_buf.clear()
+            self._register_miss()
             return RecognitionResult(None, 0.0, "uncertain")
 
         # 6. Consensus majority vote across consecutive calm frames
+        self._miss_streak = 0
         self.pred_buf.push(label)
         stable = self.pred_buf.majority()
         if stable is None:

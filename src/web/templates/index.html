@@ -188,6 +188,21 @@
       backdrop-filter: blur(4px);
     }
 
+    .video-overlay-pill {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      background: rgba(11, 15, 25, 0.82);
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(6px);
+      text-transform: capitalize;
+    }
+
     /* Prediction Card */
     .pred-box {
       margin-top: 16px;
@@ -208,6 +223,11 @@
       display: flex;
       align-items: center;
       gap: 10px;
+    }
+
+    .pred-emoji {
+      font-size: 2.6rem;
+      line-height: 1;
     }
 
     .confidence-meter {
@@ -364,30 +384,49 @@
       font-size: 0.78rem;
     }
 
-    /* Vocabulary Grid */
+    /* Vocabulary Grid (emoji chips) */
     .vocab-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: 10px;
       margin-top: 10px;
     }
 
     .vocab-tag {
-      padding: 6px 12px;
-      border-radius: 8px;
+      padding: 10px 8px;
+      border-radius: 10px;
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--card-border);
-      font-size: 0.8rem;
       color: var(--text-dim);
       display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 6px;
+      text-align: center;
+      gap: 2px;
     }
 
     .vocab-tag.active {
       background: rgba(16, 185, 129, 0.15);
       border-color: var(--accent);
       color: #fff;
+    }
+
+    .vocab-emoji {
+      font-size: 2.3rem;
+      line-height: 1.15;
+    }
+
+    .vocab-name {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #fff;
+      text-transform: capitalize;
+    }
+
+    .vocab-hint {
+      font-size: 0.68rem;
+      opacity: 0.65;
+      line-height: 1.3;
     }
 
     /* Scrollbar */
@@ -438,6 +477,7 @@
 
       <div class="video-container">
         <div class="live-badge">● LIVE</div>
+        <div class="video-overlay-pill" id="video-overlay">— waiting for hand —</div>
         <img id="video-feed" src="/video_feed" alt="Webcam Feed" onerror="this.onerror=null; this.src=''; this.style.display='none'; document.getElementById('camera-placeholder').style.display='flex';">
         <div id="camera-placeholder" style="display: none; flex-direction: column; align-items: center; gap: 12px; color: var(--text-muted);">
           <span style="font-size: 40px;">📷</span>
@@ -493,7 +533,7 @@
 
       <!-- Gesture Vocabulary Reference -->
       <div class="card">
-        <div class="card-title">Supported Sign Vocabulary (10 Signs)</div>
+        <div class="card-title">Supported Sign Vocabulary (<span id="vocab-count">15</span> Signs)</div>
         <div class="vocab-tags" id="vocab-container">
           <!-- Populated dynamically -->
         </div>
@@ -532,42 +572,68 @@
   </footer>
 
   <script>
+    // Emoji + short hint for each sign
+    const SIGN_INFO = {
+      hello:       { emoji: '👋', hint: 'Open hand, fingers spread apart' },
+      yes:         { emoji: '✊', hint: 'Closed fist' },
+      no:          { emoji: '☝️', hint: 'Only index finger up' },
+      please:      { emoji: '🙏', hint: 'Flat hand, fingers together, sideways' },
+      thank_you:   { emoji: '🙌', hint: 'All fingertips touching' },
+      i_love_you:  { emoji: '🤟', hint: 'Thumb, index and pinky out' },
+      peace:       { emoji: '✌️', hint: 'Index and middle finger in a V' },
+      thumbs_up:   { emoji: '👍', hint: 'Fist with thumb up' },
+      thumbs_down: { emoji: '👎', hint: 'Fist with thumb down' },
+      stop:        { emoji: '✋', hint: 'Open hand, fingers together, upright' },
+      ok:          { emoji: '👌', hint: 'Thumb and index make a circle' },
+      call_me:     { emoji: '🤙', hint: 'Thumb and pinky out, others folded' },
+      cool:        { emoji: '🤘', hint: 'Index and pinky up, thumb tucked' },
+      go:          { emoji: '👉', hint: 'Index finger pointing sideways' },
+      good_luck:   { emoji: '🤞', hint: 'Index and middle fingers crossed' }
+    };
+
     // Poll status every 200ms
     async function updateStatus() {
       try {
         const res = await fetch('/api/status');
         const data = await res.json();
 
-        // Update prediction & confidence
         const predEl = document.getElementById('pred-text');
         const confEl = document.getElementById('conf-text');
         const barEl = document.getElementById('conf-bar');
+        const overlayEl = document.getElementById('video-overlay');
 
         if (data.current_gesture) {
-          predEl.textContent = data.current_gesture.replaceAll('_', ' ');
-          predEl.style.color = 'var(--accent)';
+          const info = SIGN_INFO[data.current_gesture] || { emoji: '🖐️' };
           const pct = Math.round((data.confidence || 0) * 100);
+          predEl.innerHTML =
+            '<span class="pred-emoji">' + info.emoji + '</span>' +
+            '<span>' + data.current_gesture.replaceAll('_', ' ') + '</span>';
+          predEl.style.color = 'var(--accent)';
           confEl.textContent = pct + '%';
           barEl.style.width = pct + '%';
-
-          // Highlight vocabulary tag
+          overlayEl.textContent = info.emoji + ' ' + data.current_gesture.replaceAll('_', ' ') + ' (' + pct + '%)';
+          overlayEl.style.color = 'var(--accent)';
           highlightVocab(data.current_gesture);
         } else {
           if (data.hand_present) {
-            predEl.textContent = (data.status === 'moving' || data.status === 'stabilizing')
+            const msg = (data.status === 'moving' || data.status === 'stabilizing')
               ? '— stabilizing / moving —'
               : '— no sign detected —';
+            predEl.textContent = msg;
             predEl.style.color = 'var(--warning)';
+            overlayEl.textContent = msg;
+            overlayEl.style.color = 'var(--warning)';
           } else {
             predEl.textContent = '— waiting for hand —';
             predEl.style.color = 'var(--text-muted)';
+            overlayEl.textContent = '— waiting for hand —';
+            overlayEl.style.color = 'var(--text-dim)';
           }
           confEl.textContent = '0%';
           barEl.style.width = '0%';
           highlightVocab(null);
         }
 
-        // Buffer & Spoken
         const bufferEl = document.getElementById('buffer-text');
         bufferEl.textContent = data.buffer || '(empty)';
 
@@ -628,12 +694,16 @@
         const res = await fetch('/api/vocabulary');
         const vocab = await res.json();
         const container = document.getElementById('vocab-container');
-        container.innerHTML = Object.entries(vocab).map(([k, v]) => `
-          <div class="vocab-tag" id="tag-${v}">
-            <span style="font-family: 'JetBrains Mono', monospace; opacity: 0.6;">[${k}]</span>
-            <span>${v.replaceAll('_', ' ')}</span>
-          </div>
-        `).join('');
+        container.innerHTML = Object.entries(vocab).map(([_k, v]) => {
+          const info = SIGN_INFO[v] || { emoji: '🖐️', hint: '' };
+          return `
+            <div class="vocab-tag" id="tag-${v}">
+              <span class="vocab-emoji">${info.emoji}</span>
+              <span class="vocab-name">${v.replaceAll('_', ' ')}</span>
+              <span class="vocab-hint">${info.hint}</span>
+            </div>`;
+        }).join('');
+        document.getElementById('vocab-count').textContent = Object.keys(vocab).length;
       } catch (err) {
         console.error('Error loading vocabulary:', err);
       }

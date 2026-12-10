@@ -1,26 +1,14 @@
 """
-inference.py — Phase 4-5: Live gesture recognition + sentence + TTS.
+inference.py — Live gesture recognition + sentence + TTS (desktop window).
 
 Run:
-    python inference.py
-
-What happens
-────────────
-1. Loads the trained model from  data/models/gesture_classifier.pkl
-2. Opens the webcam and runs MediaPipe hand tracking on every frame.
-3. Extracts normalised landmarks  →  GestureRecognizer (motion, confidence,
-   margin, OOD, and consensus-vote gates)  →  stable prediction.
-4. Pushes confident predictions into a SentenceBuffer (NLP layer).
-5. When the hand leaves the frame for PAUSE_TRIGGER_SECONDS:
-       • the buffered sentence is displayed on screen
-       • spoken aloud via pyttsx3 (text-to-speech)
-       • logged to SQLite & buffer is cleared ready for the next sentence
+    python src\\inference.py
 
 Keys
 ────
   q     Quit
-  c     Manually clear the sentence buffer (without speaking)
-  s     Immediately speak + flush the current buffer
+  c     Clear the sentence buffer (without speaking)
+  s     Speak + flush the current buffer now
 """
 
 import sys
@@ -42,7 +30,7 @@ from landmark_utils import (
     get_hand_results,
     draw_landmarks,
     get_raw_coords,
-    normalize_hand_landmarks,
+    features_from_result,
 )
 from nlp_layer import SentenceBuffer
 from recognizer import GestureRecognizer, PredictionBuffer  # noqa: F401
@@ -52,7 +40,7 @@ import db_logger
 try:
     import pyttsx3
     _tts_engine = pyttsx3.init()
-    _tts_engine.setProperty("rate", 160)   # words per minute
+    _tts_engine.setProperty("rate", 160)
     TTS_AVAILABLE = True
 except Exception as e:
     print(f"[WARN] TTS unavailable ({e}). Audio output disabled.")
@@ -78,7 +66,7 @@ def _speak_async(text: str) -> None:
 def _load_model() -> dict:
     if not config.MODEL_PATH.exists():
         print(f"[ERROR] Model not found: {config.MODEL_PATH}")
-        print("        Run  train_classifier.py  first.")
+        print("        Run  python src\\train_classifier.py  first.")
         sys.exit(1)
     bundle = joblib.load(config.MODEL_PATH)
     le = bundle["label_encoder"]
@@ -97,12 +85,12 @@ def _draw_hud(frame, prediction, confidence, sentence, hand_present, status, las
                     (10, 45), cv2.FONT_HERSHEY_SIMPLEX, 1.1,
                     config.FONT_COLOR, 2, cv2.LINE_AA)
     elif hand_present:
-        msg = "— stabilizing / moving —" if status in ("moving", "stabilizing") else "— no sign detected —"
+        msg = "- stabilizing / moving -" if status in ("moving", "stabilizing") else "- no sign detected -"
         cv2.putText(frame, msg,
                     (10, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.75,
                     (0, 200, 255), 1, cv2.LINE_AA)
     else:
-        cv2.putText(frame, "— waiting for hand —",
+        cv2.putText(frame, "- waiting for hand -",
                     (10, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.75,
                     config.FONT_COLOR_DIM, 1, cv2.LINE_AA)
 
@@ -123,6 +111,21 @@ def _draw_hud(frame, prediction, confidence, sentence, hand_present, status, las
 
 # ── Main loop ──────────────────────────────────────────────────────────────────
 
+def _speak_and_log(sentence_buf: SentenceBuffer, recognizer: GestureRecognizer) -> str:
+    """Flush the buffer, log it with the real average confidence, and speak it."""
+    raw_tokens = sentence_buf.get_current_raw_tokens()
+    sentence = sentence_buf.flush(polish=True)
+    recognizer.reset()
+    db_logger.log_sentence(
+        sentence,
+        tokens=raw_tokens,
+        avg_confidence=sentence_buf.last_avg_confidence,
+    )
+    print(f'[SPEAK] "{sentence}" (Logged to DB)')
+    _speak_async(sentence)
+    return sentence
+
+
 def main() -> None:
     bundle = _load_model()
     recognizer = GestureRecognizer(bundle)
@@ -131,29 +134,16 @@ def main() -> None:
     if not cap.isOpened():
         print("[ERROR] Cannot open webcam.")
         sys.exit(1)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
     sentence_buf = SentenceBuffer(max_tokens=20)
-    sentence_confs: list[float] = []
 
     hand_absent_since: float | None = None
     last_spoken: str = ""
     last_pred: str | None = None
     last_conf: float = 0.0
     last_status: str = "none"
-
-    def _flush_and_speak() -> str:
-        raw_tokens = sentence_buf.get_current_raw_tokens()
-        avg_conf = (
-            sum(sentence_confs) / len(sentence_confs)
-            if sentence_confs else last_conf
-        )
-        sentence = sentence_buf.flush(polish=True)
-        recognizer.reset()
-        sentence_confs.clear()
-        db_logger.log_sentence(sentence, tokens=raw_tokens, avg_confidence=avg_conf)
-        print(f'[SPEAK] "{sentence}" (Logged to DB)')
-        _speak_async(sentence)
-        return sentence
 
     print("\n[INFO] Live inference running. Press  q  to quit.\n")
 
@@ -173,20 +163,19 @@ def main() -> None:
             hand_absent_since = None
             for hand_lm in results.hand_landmarks:
                 draw_landmarks(frame, hand_lm)
-            first_hand = results.hand_landmarks[0]
-            raw_coords = get_raw_coords(first_hand)
-            features = normalize_hand_landmarks(first_hand)
+            raw_coords = get_raw_coords(results.hand_landmarks[0])
+            features = features_from_result(results)
 
-        # ── Predict with motion, OOD & consensus gates ────────────────────
+        # ── Predict with motion, OOD, consensus & hold gates ──────────────
         rec = recognizer.process(features, raw_coords)
         last_status = rec.status
         if rec.gesture is not None:
             last_pred = rec.gesture
             last_conf = rec.confidence
-            if sentence_buf.push(rec.gesture):
-                sentence_confs.append(rec.confidence)
+            sentence_buf.update(rec.gesture, rec.confidence)
         else:
             last_pred = None
+            sentence_buf.reset_hold()
 
         # ── Pause detection → speak ───────────────────────────────────────
         if not hand_present:
@@ -195,7 +184,7 @@ def main() -> None:
                 hand_absent_since = now
             elif (now - hand_absent_since) >= config.PAUSE_TRIGGER_SECONDS:
                 if not sentence_buf.is_empty():
-                    last_spoken = _flush_and_speak()
+                    last_spoken = _speak_and_log(sentence_buf, recognizer)
                     hand_absent_since = None
 
         # ── Draw HUD ──────────────────────────────────────────────────────
@@ -209,7 +198,7 @@ def main() -> None:
             last_spoken  = last_spoken,
         )
 
-        cv2.imshow(config.WINDOW_TITLE + " — Live Inference", frame)
+        cv2.imshow(config.WINDOW_TITLE + " - Live Inference", frame)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
@@ -217,11 +206,10 @@ def main() -> None:
         elif key == ord("c"):
             sentence_buf.flush()
             recognizer.reset()
-            sentence_confs.clear()
             print("[INFO] Buffer cleared.")
         elif key == ord("s"):
             if not sentence_buf.is_empty():
-                last_spoken = _flush_and_speak()
+                last_spoken = _speak_and_log(sentence_buf, recognizer)
 
     cap.release()
     cv2.destroyAllWindows()

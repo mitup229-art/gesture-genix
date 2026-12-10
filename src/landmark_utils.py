@@ -5,10 +5,13 @@ MediaPipe 0.10.35+ removed mp.solutions entirely. This module uses the
 Tasks API (mediapipe.tasks.vision.HandLandmarker) which is the supported
 replacement. The model file is downloaded automatically on first run.
 
-Public interface (unchanged for all callers):
-    extract_landmarks(frame_rgb) → np.ndarray (42,) or None
-    get_hand_results(frame_rgb)  → TasksResult
-    draw_landmarks(frame_bgr, hand_landmarks)  → None (mutates in place)
+Public interface:
+    get_hand_results(frame_rgb)            → TasksResult  (single detection pass)
+    get_raw_coords(hand_landmarks)         → np.ndarray (21, 2)
+    normalize_hand_landmarks(hand_lm)      → np.ndarray (42,)
+    features_from_result(result)           → np.ndarray (42,) or None
+    extract_landmarks(frame_rgb)           → np.ndarray (42,) or None
+    draw_landmarks(frame_bgr, hand_lm)     → None (mutates in place)
 """
 
 import urllib.request
@@ -109,12 +112,16 @@ def normalize_hand_landmarks(hand_landmarks: list) -> np.ndarray:
     return raw.flatten()
 
 
-def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
-    """Run detection on an RGB frame and return a normalised (42,) feature vector, or None."""
-    result = _run(frame_rgb)
+def features_from_result(result) -> np.ndarray | None:
+    """Extract normalised (42,) features from an existing MediaPipe detection result."""
     if not result.hand_landmarks:
         return None
     return normalize_hand_landmarks(result.hand_landmarks[0])
+
+
+def extract_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
+    """Run detection on an RGB frame and return a normalised (42,) feature vector, or None."""
+    return features_from_result(_run(frame_rgb))
 
 
 def get_hand_results(frame_rgb: np.ndarray):
